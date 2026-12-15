@@ -804,17 +804,33 @@
                 <div class="pwa-step-num" style="background:#f59e0b;">!</div>
                 <div class="pwa-step-txt">Сайт відкрито всередині іншого застосунку. Натисніть <b>⋮</b> угорі і виберіть <b>«Відкрити в Chrome»</b>, а тоді встановіть звідти.</div>
             </div>
-            <div class="pwa-step-item">
-                <div class="pwa-step-num">1</div>
-                <div class="pwa-step-txt">Відкрийте цей сайт у <b>Google Chrome</b>.</div>
+            <div id="pwaStepsSamsung" style="display:none; flex-direction:column; gap:16px;">
+                <div class="pwa-step-item">
+                    <div class="pwa-step-num">1</div>
+                    <div class="pwa-step-txt">Натисніть <b>☰</b> (три риски) у нижньому правому куті Samsung Internet.</div>
+                </div>
+                <div class="pwa-step-item">
+                    <div class="pwa-step-num">2</div>
+                    <div class="pwa-step-txt">Виберіть <b>«Додати сторінку до»</b> → <b>«Головний екран»</b> → <b>«Додати»</b>. Або натисніть значок <b>⤓</b> в адресному рядку, якщо він є.</div>
+                </div>
+                <div class="pwa-step-item">
+                    <div class="pwa-step-num">💬</div>
+                    <div class="pwa-step-txt">Щоб Translator з'явився в меню <b>«Поділитися»</b> у WhatsApp, надійніше встановити його через <b>Google Chrome</b>.</div>
+                </div>
             </div>
-            <div class="pwa-step-item">
-                <div class="pwa-step-num">2</div>
-                <div class="pwa-step-txt">Натисніть <b>⋮</b> у правому верхньому куті Chrome.</div>
-            </div>
-            <div class="pwa-step-item">
-                <div class="pwa-step-num">3</div>
-                <div class="pwa-step-txt">Виберіть <b>«Встановити застосунок»</b> або <b>«Додати на головний екран» → «Встановити»</b>.</div>
+            <div id="pwaStepsChrome" style="display:flex; flex-direction:column; gap:16px;">
+                <div class="pwa-step-item">
+                    <div class="pwa-step-num">1</div>
+                    <div class="pwa-step-txt">Відкрийте цей сайт у <b>Google Chrome</b>.</div>
+                </div>
+                <div class="pwa-step-item">
+                    <div class="pwa-step-num">2</div>
+                    <div class="pwa-step-txt">Натисніть <b>⋮</b> у правому верхньому куті Chrome.</div>
+                </div>
+                <div class="pwa-step-item">
+                    <div class="pwa-step-num">3</div>
+                    <div class="pwa-step-txt">Виберіть <b>«Встановити застосунок»</b> або <b>«Додати на головний екран» → «Встановити»</b>.</div>
+                </div>
             </div>
             <div class="pwa-step-item">
                 <div class="pwa-step-num">💡</div>
@@ -1287,6 +1303,9 @@
                 document.getElementById('pwaIosModal').classList.add('active');
             } else {
                 // Android (або інший браузер) без системного запиту — показуємо інструкцію
+                const isSamsung = /SamsungBrowser/i.test(navigator.userAgent);
+                document.getElementById('pwaStepsSamsung').style.display = isSamsung ? 'flex' : 'none';
+                document.getElementById('pwaStepsChrome').style.display = isSamsung ? 'none' : 'flex';
                 document.getElementById('pwaAndroidInApp').style.display = isInAppBrowser() ? 'flex' : 'none';
                 document.getElementById('pwaAndroidModal').classList.add('active');
             }
