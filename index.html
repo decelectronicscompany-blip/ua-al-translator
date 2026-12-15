@@ -796,6 +796,34 @@
         </div>
     </div>
 
+    <!-- Android PWA Modal -->
+    <div class="pwa-modal-overlay" id="pwaAndroidModal" onclick="closePwaModal()">
+        <div class="pwa-modal-card" onclick="event.stopPropagation()">
+            <div class="duo-modal-title"><span>📲</span> Встановити на Android</div>
+            <div class="pwa-step-item" id="pwaAndroidInApp" style="display:none; border-color:#f59e0b;">
+                <div class="pwa-step-num" style="background:#f59e0b;">!</div>
+                <div class="pwa-step-txt">Сайт відкрито всередині іншого застосунку. Натисніть <b>⋮</b> угорі і виберіть <b>«Відкрити в Chrome»</b>, а тоді встановіть звідти.</div>
+            </div>
+            <div class="pwa-step-item">
+                <div class="pwa-step-num">1</div>
+                <div class="pwa-step-txt">Відкрийте цей сайт у <b>Google Chrome</b>.</div>
+            </div>
+            <div class="pwa-step-item">
+                <div class="pwa-step-num">2</div>
+                <div class="pwa-step-txt">Натисніть <b>⋮</b> у правому верхньому куті Chrome.</div>
+            </div>
+            <div class="pwa-step-item">
+                <div class="pwa-step-num">3</div>
+                <div class="pwa-step-txt">Виберіть <b>«Встановити застосунок»</b> або <b>«Додати на головний екран» → «Встановити»</b>.</div>
+            </div>
+            <div class="pwa-step-item">
+                <div class="pwa-step-num">💡</div>
+                <div class="pwa-step-txt">Якщо Translator уже стоїть на телефоні — спершу видаліть старий значок (затисніть → «Видалити»), потім встановіть знову.</div>
+            </div>
+            <button class="btn-start-duo" onclick="closePwaModal()">Зрозуміло</button>
+        </div>
+    </div>
+
     <script>
         let isRecording = false;
         let recognition = null;
@@ -1229,20 +1257,44 @@
             if (!isStandalone) document.getElementById('pwaBanner').style.display = 'flex';
         });
 
-        if (isIos && !isStandalone) { document.getElementById('pwaBanner').style.display = 'flex'; }
+        const isAndroid = /Android/i.test(navigator.userAgent);
 
-        function handlePwaInstall() {
+        // Банер показуємо на телефонах завжди (якщо ще не встановлено),
+        // а не лише коли Chrome надіслав beforeinstallprompt
+        if ((isIos || isAndroid) && !isStandalone) { document.getElementById('pwaBanner').style.display = 'flex'; }
+
+        window.addEventListener('appinstalled', () => {
+            document.getElementById('pwaBanner').style.display = 'none';
+            deferredPrompt = null;
+        });
+
+        async function handlePwaInstall() {
             if (deferredPrompt) {
-                deferredPrompt.prompt();
-                deferredPrompt.userChoice.then(() => {
-                    document.getElementById('pwaBanner').style.display = 'none';
-                    deferredPrompt = null;
-                });
-            } else if (isIos) {
+                const p = deferredPrompt;
+                deferredPrompt = null; // prompt() можна викликати лише один раз
+                try {
+                    await p.prompt();
+                    const choice = await p.userChoice;
+                    if (choice && choice.outcome === 'accepted') {
+                        document.getElementById('pwaBanner').style.display = 'none';
+                    }
+                    return;
+                } catch (e) {
+                    console.warn('Install prompt failed', e);
+                }
+            }
+            if (isIos) {
                 document.getElementById('pwaIosModal').classList.add('active');
+            } else {
+                // Android (або інший браузер) без системного запиту — показуємо інструкцію
+                document.getElementById('pwaAndroidInApp').style.display = isInAppBrowser() ? 'flex' : 'none';
+                document.getElementById('pwaAndroidModal').classList.add('active');
             }
         }
-        function closePwaModal() { document.getElementById('pwaIosModal').classList.remove('active'); }
+        function closePwaModal() {
+            document.getElementById('pwaIosModal').classList.remove('active');
+            document.getElementById('pwaAndroidModal').classList.remove('active');
+        }
 
         // ================== ЗАПИС ГОЛОСУ ЧЕРЕЗ СЕРВЕР ==================
         // Працює в Safari, Chrome на iPhone, на значку з «Додому» і на Android.
