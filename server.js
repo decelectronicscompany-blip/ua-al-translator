@@ -16,6 +16,11 @@ const LANG_NAMES = {
     tr: 'Turkish', ro: 'Romanian', bg: 'Bulgarian', ru: 'Russian'
 };
 
+// Languages the transcription API does not accept as a `language` code.
+const STT_PROMPT_ONLY = {
+    sq: 'Bisedë në gjuhën shqipe. Mirëdita, si jeni? Faleminderit shumë.'
+};
+
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -75,7 +80,10 @@ app.post(
             const form = new FormData();
             form.append('file', new Blob([req.body], { type: mime }), audioFileName(mime));
             form.append('model', STT_MODEL);
-            if (LANG_NAMES[lang]) form.append('language', lang);
+            // OpenAI rejects some ISO codes (e.g. 'sq' Albanian) with an error,
+            // so for those we let the model auto-detect and steer it with a prompt.
+            if (STT_PROMPT_ONLY[lang]) form.append('prompt', STT_PROMPT_ONLY[lang]);
+            else if (LANG_NAMES[lang]) form.append('language', lang);
 
             const r = await fetch(`${OPENAI_URL}/audio/transcriptions`, {
                 method: 'POST',
