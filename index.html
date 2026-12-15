@@ -9,6 +9,9 @@
     <meta name="theme-color" content="#030706">
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
     <link rel="apple-touch-icon" href="icon-192.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Translator">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -669,6 +672,7 @@
                 <div class="action-group">
                     <button class="icon-btn icon-btn-speak" onclick="vibrate(); triggerManualSpeech();"><span id="speakTxt">🔊 Озвучити</span></button>
                     <button class="icon-btn" onclick="vibrate(); copyResult();">📋</button>
+                    <button class="icon-btn" onclick="vibrate(); sendToWhatsApp();" title="Надіслати у WhatsApp">💬</button>
                 </div>
             </div>
         </div>
@@ -711,7 +715,7 @@
                 </div>
             </div>
             <div class="duo-rule-box">
-                <b>🎙️ Покроковий діалог:</b> Після того як переклад повністю пролунає, спрацює пауза (2с, 4с, 6с), черга та мови поміняються місцями. (На iOS через безпеку браузера мікрофон після паузи може потребувати ручного натискання).
+                <b>🎙️ Покроковий діалог:</b> Після того як переклад повністю пролунає, спрацює пауза (2с, 4с, 6с), черга та мови поміняються місцями, і мікрофон увімкнеться сам. Запис зупиняється автоматично, коли людина замовкає.
             </div>
             <button class="btn-start-duo" onclick="vibrate(); closeDuoModal();">Зрозуміло, розпочати!</button>
         </div>
@@ -816,16 +820,36 @@
             if (badgeCount) badgeCount.innerText = isTester() ? '∞' : userBalance;
         }
 
-        function checkAndDeductBalance() {
+        // Перевіряє, чи є баланс (без списання)
+        function hasBalance() {
             if (isTester()) return true;
             if (userBalance <= 0) {
                 document.getElementById('paywallModal').classList.add('active');
                 return false;
             }
-            userBalance--;
+            return true;
+        }
+
+        // Списує один переклад — тільки після успішного перекладу
+        function deductBalance() {
+            if (isTester()) return;
+            userBalance = Math.max(0, userBalance - 1);
             localStorage.setItem('userBalance', userBalance.toString());
             updateBalanceDisplay();
-            return true;
+        }
+
+        // --- Серверні можливості (розпізнавання/переклад через OpenAI на сервері) ---
+        let serverStt = false;
+        let serverTranslate = false;
+        const configReady = fetch('/api/config')
+            .then(r => r.ok ? r.json() : {})
+            .then(c => { serverStt = !!c.serverStt; serverTranslate = !!c.serverTranslate; })
+            .catch(() => {});
+
+        // Останній успішний переклад (замість перевірок тексту на "з'явиться")
+        let lastTranslation = '';
+        function setOutput(text) {
+            document.getElementById('outputText').innerText = text;
         }
 
         // Безпечна вібрація з перевіркою для iOS
@@ -857,12 +881,18 @@
 
         function clearInput() {
             document.getElementById('inputText').value = '';
-            document.getElementById('outputText').innerText = "Переклад з'явиться тут...";
+            lastTranslation = '';
+            setOutput("Переклад з'явиться тут...");
+        }
+
+        function sendToWhatsApp() {
+            if (!lastTranslation) return;
+            window.open('https://wa.me/?text=' + encodeURIComponent(lastTranslation), '_blank');
         }
 
         function copyResult() {
-            const text = document.getElementById('outputText').innerText.trim();
-            if (!text || text.includes("з'явиться") || text.includes("Зачекайте")) return;
+            const text = lastTranslation;
+            if (!text) return;
             navigator.clipboard.writeText(text).then(() => {
                 vibrate();
                 alert('Переклад успішно скопійовано!');
@@ -871,24 +901,58 @@
             });
         }
 
+        // Перекладає рядок: спершу через сервер (OpenAI), якщо ні — через MyMemory.
+        // Повертає текст перекладу або null.
+        async function translateRaw(text, sourceLang, targetLang) {
+            await configReady;
+            if (serverTranslate) {
+                try {
+                    const r = await fetch('/api/translate', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ text, source: sourceLang, target: targetLang })
+                    });
+                    if (r.ok) {
+                        const d = await r.json();
+                        if (d && d.text) return d.text;
+                    }
+                } catch (e) {}
+            }
+            try {
+                const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${sourceLang}|${targetLang}`);
+                const data = await res.json();
+                const out = data && data.responseData && data.responseData.translatedText;
+                // MyMemory при вичерпаному ліміті повертає попередження замість перекладу
+                if (Number(data && data.responseStatus) === 200 && out && !/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(out)) {
+                    return out;
+                }
+            } catch (e) {}
+            return null;
+        }
+
         async function translateText() {
             const text = document.getElementById('inputText').value.trim();
             const sourceLang = document.getElementById('srcLang').value;
             const targetLang = document.getElementById('tgtLang').value;
 
             if (!text) return;
-            if (!checkAndDeductBalance()) return;
+            if (!hasBalance()) return;
 
-            document.getElementById('outputText').innerText = "Зачекайте...";
+            lastTranslation = '';
+            setOutput("Зачекайте...");
 
             try {
-                const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${sourceLang}|${targetLang}`);
-                const data = await res.json();
-                if (data && data.responseData) {
-                    const translated = data.responseData.translatedText;
-                    document.getElementById('outputText').innerText = translated;
+                const translated = await translateRaw(text, sourceLang, targetLang);
+                if (!translated) {
+                    setOutput("Помилка перекладу. Перевірте інтернет і спробуйте ще раз.");
+                    return;
+                }
+                {
+                    deductBalance();
+                    lastTranslation = translated;
+                    setOutput(translated);
                     saveToHistory(text, translated);
-                    
+
                     if (duoModeActive) {
                         speakText(translated, targetLang, () => {
                             setTimeout(() => {
@@ -923,7 +987,7 @@
         }
 
         function speakText(text, lang, onSpeechEnd) {
-            if (!text || text.includes("з'явиться") || text.includes("Зачекайте")) {
+            if (!text) {
                 if (onSpeechEnd) onSpeechEnd();
                 return;
             }
@@ -973,16 +1037,21 @@
         }
 
         function triggerManualSpeech() {
-            const text = document.getElementById('outputText').innerText.trim();
-            if (!text || text.includes("з'явиться") || text.includes("Зачекайте")) return;
+            const text = lastTranslation;
+            if (!text) return;
             const targetLang = document.getElementById('tgtLang').value;
             speakText(text, targetLang, null);
         }
 
-        // Розблокування аудіо контексту для iOS Safari
+        // Розблокування аудіо контексту для iOS Safari.
+        // Не робимо цього при натисканні на мікрофон: на iOS «порожня» озвучка
+        // перемикає аудіо на відтворення і ламає запуск мікрофона тим самим дотиком.
         let audioUnlocked = false;
-        function unlockMobileAudio() {
+        function unlockMobileAudio(e) {
             if (audioUnlocked) return;
+            if (e && e.target && e.target.closest && e.target.closest('.btn-mic-main')) return;
+            document.removeEventListener('click', unlockMobileAudio);
+            document.removeEventListener('touchstart', unlockMobileAudio);
             if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
                 const dummy = new SpeechSynthesisUtterance('');
@@ -991,8 +1060,8 @@
             }
             audioUnlocked = true;
         }
-        document.addEventListener('click', unlockMobileAudio, { once: true });
-        document.addEventListener('touchstart', unlockMobileAudio, { once: true });
+        document.addEventListener('click', unlockMobileAudio);
+        document.addEventListener('touchstart', unlockMobileAudio);
 
         if ('speechSynthesis' in window) {
             window.speechSynthesis.onvoiceschanged = () => {
@@ -1078,29 +1147,31 @@
 
             list.innerHTML = `<div style="text-align:center; padding:15px; color:var(--accent-emerald);">Перекладаємо фрази...</div>`;
 
-            let html = '';
-            for (let phrase of phrases) {
-                let translated = phrase;
-                if (userSrcLang !== 'en') {
-                    try {
-                        const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(phrase)}&langpair=en|${userSrcLang}`);
-                        const data = await res.json();
-                        if (data && data.responseData) {
-                            translated = data.responseData.translatedText;
-                        }
-                    } catch(e) {}
-                }
-                html += `
-                    <div class="sheet-phrase-item" onclick="vibrate(); selectPhrase('${translated.replace(/'/g, "\'")}')">
-                        <div>
-                            <b>${translated}</b>
-                            <br><span style="color:var(--text-muted); font-size:11px;">${phrase}</span>
-                        </div>
-                        <span style="align-self:center;">➔</span>
-                    </div>
-                `;
-            }
-            list.innerHTML = html;
+            const translatedAll = await Promise.all(phrases.map(async (phrase) => {
+                if (userSrcLang === 'en') return phrase;
+                return (await translateRaw(phrase, 'en', userSrcLang)) || phrase;
+            }));
+
+            // Будуємо DOM без innerHTML: апострофи (п'ять, з'їсти) більше не ламають кнопки
+            list.innerHTML = '';
+            phrases.forEach((phrase, i) => {
+                const translated = translatedAll[i];
+                const item = document.createElement('div');
+                item.className = 'sheet-phrase-item';
+                const left = document.createElement('div');
+                const b = document.createElement('b');
+                b.textContent = translated;
+                const small = document.createElement('span');
+                small.style.cssText = 'color:var(--text-muted); font-size:11px; display:block;';
+                small.textContent = phrase;
+                left.append(b, small);
+                const arrow = document.createElement('span');
+                arrow.style.alignSelf = 'center';
+                arrow.textContent = '➔';
+                item.append(left, arrow);
+                item.addEventListener('click', () => { vibrate(); selectPhrase(translated); });
+                list.appendChild(item);
+            });
         }
 
         function selectPhrase(text) {
@@ -1123,6 +1194,7 @@
                 document.getElementById('duoModalOverlay').classList.add('active');
             } else {
                 duoModeActive = false;
+                if (!isRecording) releaseMic();
             }
         }
 
@@ -1172,15 +1244,207 @@
         }
         function closePwaModal() { document.getElementById('pwaIosModal').classList.remove('active'); }
 
+        // ================== ЗАПИС ГОЛОСУ ЧЕРЕЗ СЕРВЕР ==================
+        // Працює в Safari, Chrome на iPhone, на значку з «Додому» і на Android.
+        // Мікрофон записує сам застосунок (MediaRecorder), а текст розпізнає сервер.
+        let micStream = null;
+        let mediaRecorder = null;
+        let recChunks = [];
+        let audioCtx = null;
+        let vadFrame = null;
+        let vadSource = null;
+        let maxRecTimer = null;
+        let recStartedAt = 0;
+        let heardSpeech = false;
+        let discardRecording = false;
+
+        function canRecordOnServer() {
+            return serverStt && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !!window.MediaRecorder;
+        }
+
+        function pickRecorderMime() {
+            const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+            if (!MediaRecorder.isTypeSupported) return '';
+            return candidates.find(m => MediaRecorder.isTypeSupported(m)) || '';
+        }
+
+        function releaseMic() {
+            if (micStream) {
+                micStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+                micStream = null;
+            }
+        }
+
+        function isInAppBrowser() {
+            return /FBAN|FBAV|Instagram|Telegram|WhatsApp|Line\/|GSA\//i.test(navigator.userAgent);
+        }
+
+        function handleMicError(err) {
+            console.error('Mic error:', err);
+            const name = err && err.name;
+            if (name === 'NotAllowedError' || name === 'SecurityError') {
+                if (isIos) {
+                    alert('Доступ до мікрофона заборонено.\n\niPhone: Параметри → Safari → Мікрофон → «Запитувати» або «Дозволити». ' +
+                          'Також натисніть «аА» в адресному рядку → Параметри вебсайту → Мікрофон → Дозволити.' +
+                          (isInAppBrowser() ? '\n\nВи відкрили сайт усередині іншого застосунку — відкрийте його в Safari.' : ''));
+                } else {
+                    alert('Доступ до мікрофона заборонено. Дозвольте мікрофон для цього сайту в налаштуваннях браузера.');
+                }
+            } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+                alert('Мікрофон не знайдено.');
+            } else if (name === 'NotReadableError') {
+                alert('Мікрофон зайнятий іншим застосунком (дзвінок, диктофон). Закрийте його і спробуйте ще раз.');
+            } else {
+                alert('Не вдалося увімкнути мікрофон.' + (isInAppBrowser() ? ' Відкрийте сайт у Safari/Chrome.' : ''));
+            }
+        }
+
+        async function startServerRecording() {
+            try {
+                const live = micStream && micStream.getAudioTracks().some(t => t.readyState === 'live');
+                if (!live) {
+                    micStream = await navigator.mediaDevices.getUserMedia({
+                        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+                    });
+                }
+            } catch (e) {
+                stopRecording();
+                handleMicError(e);
+                return;
+            }
+
+            const mime = pickRecorderMime();
+            recChunks = [];
+            discardRecording = false;
+            heardSpeech = false;
+            try {
+                mediaRecorder = mime ? new MediaRecorder(micStream, { mimeType: mime }) : new MediaRecorder(micStream);
+            } catch (e) {
+                mediaRecorder = new MediaRecorder(micStream);
+            }
+            mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
+            mediaRecorder.onstop = onServerRecordingStop;
+            mediaRecorder.start(250);
+
+            isRecording = true;
+            recStartedAt = Date.now();
+            renderControlsBar();
+            document.getElementById('waveBox').style.display = 'flex';
+
+            startSilenceDetection();
+            maxRecTimer = setTimeout(() => stopServerRecording(false), 60000);
+        }
+
+        // Автозупинка, коли людина замовкла (~1.5 с тиші після мови)
+        function startSilenceDetection() {
+            try {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                if (!AC) return;
+                if (!audioCtx) audioCtx = new AC();
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                vadSource = audioCtx.createMediaStreamSource(micStream);
+                const analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 1024;
+                vadSource.connect(analyser);
+                const buf = new Uint8Array(analyser.fftSize);
+                let lastLoud = Date.now();
+
+                const tick = () => {
+                    if (!isRecording) return;
+                    analyser.getByteTimeDomainData(buf);
+                    let sum = 0;
+                    for (let i = 0; i < buf.length; i++) {
+                        const v = (buf[i] - 128) / 128;
+                        sum += v * v;
+                    }
+                    const rms = Math.sqrt(sum / buf.length);
+                    const now = Date.now();
+                    if (rms > 0.02) { heardSpeech = true; lastLoud = now; }
+                    if (heardSpeech && now - lastLoud > 1500 && now - recStartedAt > 800) {
+                        stopServerRecording(false);
+                        return;
+                    }
+                    if (!heardSpeech && now - recStartedAt > 10000) {
+                        // ніхто нічого не сказав за 10 с
+                        stopServerRecording(true);
+                        return;
+                    }
+                    vadFrame = requestAnimationFrame(tick);
+                };
+                tick();
+            } catch (e) {
+                console.warn('Silence detection unavailable', e);
+            }
+        }
+
+        function stopServerRecording(discard) {
+            discardRecording = !!discard;
+            clearTimeout(maxRecTimer);
+            if (vadFrame) cancelAnimationFrame(vadFrame);
+            vadFrame = null;
+            if (vadSource) { try { vadSource.disconnect(); } catch (e) {} vadSource = null; }
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                try { mediaRecorder.stop(); } catch (e) {}
+            }
+            stopRecording();
+        }
+
+        async function transcribeBlob(blob, lang) {
+            const r = await fetch('/api/transcribe' + (lang ? '?lang=' + encodeURIComponent(lang) : ''), {
+                method: 'POST',
+                headers: { 'Content-Type': blob.type || 'audio/ogg' },
+                body: blob
+            });
+            if (!r.ok) return null;
+            const d = await r.json();
+            return (d && d.text) ? d.text.trim() : null;
+        }
+
+        async function onServerRecordingStop() {
+            const type = (mediaRecorder && mediaRecorder.mimeType) || (recChunks[0] && recChunks[0].type) || 'audio/webm';
+            const blob = new Blob(recChunks, { type });
+            recChunks = [];
+            // У Duo мікрофон тримаємо відкритим, щоб він міг сам увімкнутись після паузи (iOS)
+            if (!duoModeActive) releaseMic();
+
+            if (discardRecording || blob.size < 1000) {
+                if (discardRecording) setOutput('Не почув мови. Натисніть мікрофон і говоріть.');
+                return;
+            }
+
+            lastTranslation = '';
+            setOutput('Розпізнаю мову...');
+            try {
+                const text = await transcribeBlob(blob, document.getElementById('srcLang').value);
+                if (text) {
+                    document.getElementById('inputText').value = text;
+                    translateText();
+                } else {
+                    setOutput('Не вдалося розпізнати мову. Спробуйте ще раз.');
+                }
+            } catch (e) {
+                setOutput('Помилка з’єднання з сервером. Спробуйте ще раз.');
+            }
+        }
+
         function toggleRecognition() {
             // Примусове звільнення аудіосесії для iOS Safari перед запуском мікрофона
             if (window.speechSynthesis) {
                 try { window.speechSynthesis.cancel(); } catch(e) {}
             }
 
+            if (canRecordOnServer()) {
+                if (isRecording) stopServerRecording(false);
+                else startServerRecording();
+                return;
+            }
+
+            // ---- Запасний варіант: вбудоване розпізнавання браузера ----
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!SpeechRecognition) {
-                return alert('Розпізнавання мови не підтримується у цьому браузері (Safari на iOS потребує дозволу мікрофона або налаштувань).');
+                return alert(isIos
+                    ? 'У цьому браузері голосовий ввід недоступний. Відкрийте сайт у Safari (не в Telegram/WhatsApp/Instagram).'
+                    : 'Розпізнавання мови не підтримується у цьому браузері.');
             }
 
             if (isRecording) {
@@ -1223,6 +1487,14 @@
                             alert('Доступ до мікрофона заборонено. Увімкніть мікрофон у налаштуваннях Safari для цього сайту.');
                         } else if (event.error === 'service-not-allowed') {
                             alert('Голосовий ввід (Dictation) вимкнено в налаштуваннях iPhone (Параметри -> Загальні -> Клавіатура -> Диктування).');
+                        } else if (event.error === 'language-not-supported') {
+                            alert('Браузер не розпізнає цю мову голосом (наприклад, албанську на iPhone). Введіть текст вручну.');
+                        } else if (event.error === 'audio-capture') {
+                            alert('Мікрофон недоступний або зайнятий іншим застосунком.');
+                        } else if (event.error === 'network') {
+                            alert('Немає з’єднання з сервісом розпізнавання. Перевірте інтернет.');
+                        } else if (event.error === 'no-speech') {
+                            setOutput('Не почув мови. Натисніть мікрофон і говоріть.');
                         }
                     };
 
@@ -1287,12 +1559,25 @@
             const history = JSON.parse(localStorage.getItem('history') || '[]');
             const list = document.getElementById('historyList');
             if (!list) return;
-            list.innerHTML = history.map(item => `
-                <div class="history-row" onclick="vibrate(); document.getElementById('inputText').value='${item.orig.replace(/'/g, "\'")}'; document.getElementById('outputText').innerText='${item.trans.replace(/'/g, "\'")}';">
-                    <div class="history-row-orig">${item.orig}</div>
-                    <div>${item.trans}</div>
-                </div>
-            `).join('');
+            // DOM без innerHTML: апострофи й будь-які символи в тексті безпечні
+            list.innerHTML = '';
+            history.forEach(item => {
+                const row = document.createElement('div');
+                row.className = 'history-row';
+                const orig = document.createElement('div');
+                orig.className = 'history-row-orig';
+                orig.textContent = item.orig;
+                const trans = document.createElement('div');
+                trans.textContent = item.trans;
+                row.append(orig, trans);
+                row.addEventListener('click', () => {
+                    vibrate();
+                    document.getElementById('inputText').value = item.orig;
+                    lastTranslation = item.trans;
+                    setOutput(item.trans);
+                });
+                list.appendChild(row);
+            });
         }
 
         function clearHistory() {
@@ -1383,9 +1668,67 @@
 Статус: ${status}`);
         }
 
+        // ================== «ПОДІЛИТИСЯ» З WHATSAPP (Android) ==================
+        // У WhatsApp: затисніть повідомлення → «Поділитися» → Translator.
+        // Вхідне повідомлення — від співрозмовника, тож перекладаємо «його мова → ваша».
+        function prepareIncomingDirection() {
+            const src = document.getElementById('srcLang');
+            if (src.value === 'uk') swapLanguages();
+        }
+
+        async function handleIncomingShare() {
+            const kind = new URLSearchParams(location.search).get('share');
+            if (!kind) return;
+            window.history.replaceState(null, '', '/');
+
+            if (kind === 'unavailable' || kind === 'empty' || !('caches' in window)) {
+                setOutput('Не вдалося отримати поширене повідомлення. Спробуйте ще раз.');
+                return;
+            }
+
+            const cache = await caches.open('shared-v1');
+            if (kind === 'text') {
+                const r = await cache.match('/__shared/text');
+                await cache.delete('/__shared/text');
+                if (!r) return;
+                prepareIncomingDirection();
+                document.getElementById('inputText').value = await r.text();
+                translateText();
+            } else if (kind === 'audio') {
+                const r = await cache.match('/__shared/audio');
+                await cache.delete('/__shared/audio');
+                if (!r) return;
+                const blob = await r.blob();
+                prepareIncomingDirection();
+                await configReady;
+                if (!serverStt) {
+                    setOutput('Для голосових повідомлень потрібне серверне розпізнавання (ключ OpenAI на сервері).');
+                    return;
+                }
+                setOutput('Розпізнаю голосове повідомлення...');
+                try {
+                    // Мову не задаємо — сервер визначить її сам
+                    const text = await transcribeBlob(blob, '');
+                    if (text) {
+                        document.getElementById('inputText').value = text;
+                        translateText();
+                    } else {
+                        setOutput('Не вдалося розпізнати голосове повідомлення.');
+                    }
+                } catch (e) {
+                    setOutput('Помилка з’єднання з сервером. Спробуйте ще раз.');
+                }
+            }
+        }
+
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js').catch(err => console.warn('SW registration failed', err));
+        }
+
         updateBalanceDisplay();
         renderControlsBar();
         renderHistory();
+        handleIncomingShare();
     </script>
 </body>
 </html>
