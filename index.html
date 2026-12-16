@@ -1333,6 +1333,15 @@
             return serverStt && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !!window.MediaRecorder;
         }
 
+        // На Android вбудоване розпізнавання Google точніше (особливо для албанської),
+        // тому серверне розпізнавання OpenAI — лише для iPhone та браузерів без нього.
+        function useServerRecording() {
+            if (!canRecordOnServer()) return false;
+            const hasBrowserStt = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+            if (isAndroid && hasBrowserStt) return false;
+            return true;
+        }
+
         function pickRecorderMime() {
             const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
             if (!MediaRecorder.isTypeSupported) return '';
@@ -1504,7 +1513,7 @@
                 try { window.speechSynthesis.cancel(); } catch(e) {}
             }
 
-            if (canRecordOnServer()) {
+            if (useServerRecording()) {
                 if (isRecording) stopServerRecording(false);
                 else startServerRecording();
                 return;
