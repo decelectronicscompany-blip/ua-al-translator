@@ -1469,12 +1469,19 @@
             stopRecording();
         }
 
+        // Vercel приймає до 4.5 MB за запит
+        const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
+
         async function transcribeBlob(blob, lang) {
+            if (blob.size > MAX_AUDIO_BYTES) {
+                const e = new Error('audio_too_large'); e.tooLarge = true; throw e;
+            }
             const r = await fetch('/api/transcribe' + (lang ? '?lang=' + encodeURIComponent(lang) : ''), {
                 method: 'POST',
                 headers: { 'Content-Type': blob.type || 'audio/ogg' },
                 body: blob
             });
+            if (r.status === 413) { const e = new Error('audio_too_large'); e.tooLarge = true; throw e; }
             if (!r.ok) return null;
             const d = await r.json();
             return (d && d.text) ? d.text.trim() : null;
@@ -1796,7 +1803,9 @@
                         setOutput('Не вдалося розпізнати голосове повідомлення.');
                     }
                 } catch (e) {
-                    setOutput('Помилка з’єднання з сервером. Спробуйте ще раз.');
+                    setOutput(e && e.tooLarge
+                        ? 'Аудіо завелике (понад 4 МБ). Надішліть коротше повідомлення.'
+                        : 'Помилка з’єднання з сервером. Спробуйте ще раз.');
                 }
             }
         }
